@@ -11,9 +11,18 @@ read_all_trains :-
 read_all_trains :-
     read(Train),
     Train \= end_of_file,
-    assertz(Train),
+    (Train = train(Number, Destination, time(H, M)) ->
+        assertz(train(Number, Destination, time(H, M)))
+    ;
+        true
+    ),
     read_all_trains.
 read_all_trains.
+
+% Преобразование времени в минуты
+time_to_minutes(time(Hours, Minutes), TotalMinutes) :-
+    integer(Hours), integer(Minutes), % Проверяем, что целые числа
+    TotalMinutes is Hours * 60 + Minutes.
 
 % Меню
 menu :-
@@ -61,10 +70,16 @@ add_loop :-
     (Number == stop -> !;
      write('Введите пункт назначения: '),
      read(Destination),
-     write('Введите время отправления в формате time(Часы, Минуты), например time(14,30): '),
-     read(time(H, M)),
-     assertz(train(Number, Destination, time(H, M))),
-     format('Добавлен поезд: ~w, Назначение: ~w, Время: ~02d:~02d~n', [Number, Destination, H, M]),
+     write('Введите часы отправления (0-23): '),
+     read(H),
+     write('Введите минуты отправления (0-59): '),
+     read(M),
+     (integer(H), integer(M), H >= 0, H =< 23, M >= 0, M =< 59 ->
+         assertz(train(Number, Destination, time(H, M))),
+         format('Добавлен поезд: ~w, Назначение: ~w, Время: ~02d:~02d~n', [Number, Destination, H, M])
+     ;
+         writeln('Ошибка: неверное время! Часы (0-23), Минуты (0-59)')
+     ),
      fail).
 
 % 3. Удаление записей
@@ -84,23 +99,59 @@ delete_loop :-
 
 % 4. Найти ближайший поезд до Москвы
 find_nearest_train :-
-    write('Введите текущее время в формате time(Часы, Минуты): '),
-    read(time(Hc, Mc)),
-    time_to_minutes(time(Hc, Mc), CurrMin),
-    findall((Delta, N, time(H, M)),
-        (train(N, 'Москва', time(H, M)),
-         time_to_minutes(time(H, M), TrainMin),
-         Delta is (TrainMin - CurrMin + 1440) mod 1440),
-        Trains),
-    (Trains = [] ->
-        writeln('Поездов до Москвы не найдено.')
-    ; sort(Trains, Sorted),
-      Sorted = [( _, Number, time(Hn, Mn)) | _],
-      format('Ближайший поезд до Москвы: №~w, Время отправления ~02d:~02d~n', [Number, Hn, Mn])
+    writeln('Введите текущее время:'),
+    write('Часы (0-23): '), read(Hc),
+    write('Минуты (0-59): '), read(Mc),
+    (integer(Hc), integer(Mc), Hc >= 0, Hc =< 23, Mc >= 0, Mc =< 59 ->
+        time_to_minutes(time(Hc, Mc), CurrMin),
+        
+        % Находим все поезда до Москвы (с исправлением формата)
+        findall(Delta-train(Number, time(H, M)),
+            (train(Number, 'Москва', Time),
+             fix_time_format(Time, time(H, M)), % Исправляем формат времени
+             integer(H), integer(M),
+             time_to_minutes(time(H, M), TrainMin),
+             Delta is (TrainMin - CurrMin + 1440) mod 1440),
+            Trains),
+        
+        (Trains = [] ->
+            writeln('Поездов до Москвы не найдено.'),
+            % Покажем какие поезда вообще есть в базе
+            findall(Number-Destination-Time, 
+                   train(Number, Destination, Time), 
+                   AllTrains),
+            (AllTrains = [] -> 
+                writeln('База данных пуста.')
+            ; 
+                writeln('Доступные поезда:'),
+                forall(member(N-D-T, AllTrains), 
+                       format('  ~w: ~w в ~w~n', [N, D, T]))
+            )
+        ; 
+            keysort(Trains, Sorted),
+            Sorted = [NearestTime-train(Number, time(Hn, Mn)) | _],
+            
+            HoursLeft is NearestTime // 60,
+            MinutesLeft is NearestTime mod 60,
+            
+            format('Ближайший поезд до Москвы: №~w~n', [Number]),
+            format('Время отправления: ~02d:~02d~n', [Hn, Mn]),
+            (NearestTime =:= 0 ->
+                writeln('Поезд отправляется сейчас!')
+            ; NearestTime < 60 ->
+                format('Отправляется через: ~d минут~n', [NearestTime])
+            ;
+                format('Отправляется через: ~d ч ~02d мин~n', [HoursLeft, MinutesLeft])
+            )
+        )
+    ;
+        writeln('Ошибка: неверное время! Часы (0-23), Минуты (0-59)')
     ).
 
-time_to_minutes(time(H, M), Total) :-
-    Total is H * 60 + M.
+% Исправление формата времени (если сохранено с плавающей точкой)
+fix_time_format(time(H, M), time(H_fixed, M_fixed)) :-
+    (float(H) -> H_fixed is round(H * 100) ; H_fixed = H),
+    (float(M) -> M_fixed is round(M * 100) ; M_fixed = M).
 
 % 5. Сохранение и выход
 save_and_exit :-
@@ -110,7 +161,8 @@ save_and_exit :-
     writeln('Данные сохранены, программа завершена.').
 
 save_all_trains :-
-    train(Number, Destination, Time),
-    writeq(train(Number, Destination, Time)), write('.'), nl,
+    train(Number, Destination, time(H, M)),
+    integer(H), integer(M), % Сохраняем только целые числа
+    writeq(train(Number, Destination, time(H, M))), write('.'), nl,
     fail.
 save_all_trains.

@@ -9,7 +9,10 @@ process_lines(In, Out) :-
     read_line_to_string(In, Line),
     (   Line == end_of_file
     ->  true
-    ;   re_replace("ing"/g, "ed", Line, NewLine),
+    ;   replace_word_ending_ing(Line, NewLine),
         writeln(Out, NewLine),
         process_lines(In, Out)
     ).
+
+replace_word_ending_ing(Line, NewLine) :-
+    re_replace("ing\\b"/g, "ed", Line, NewLine).
